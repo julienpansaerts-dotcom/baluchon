@@ -13,6 +13,7 @@ struct DestinationDetailView: View {
     @State private var newPlaceName = ""
     @State private var newPlaceCategory: PlaceCategory = .sight
     @State private var showRejected = false
+    @State private var reclassifying: Inspiration?
 
     init(destinationKey: String) {
         self.destinationKey = destinationKey
@@ -43,6 +44,9 @@ struct DestinationDetailView: View {
                     ForEach(pending) { place in
                         PlaceRow(place: place, showsDecision: true, accent: color)
                             .cardRow()
+                            .swipeActions {
+                                Button("Supprimer", role: .destructive) { withAnimation { deletePlace(place) } }
+                            }
                     }
                 } header: {
                     SectionLabel("À trier — tu veux y aller ?", color: Theme.stamp)
@@ -57,7 +61,8 @@ struct DestinationDetailView: View {
                             PlaceRow(place: place, showsDecision: false, accent: color)
                                 .cardRow()
                                 .swipeActions {
-                                    Button("Écarter") { withAnimation { place.decision = .no } }.tint(Theme.stamp)
+                                    Button("Supprimer", role: .destructive) { withAnimation { deletePlace(place) } }
+                                    Button("Écarter") { withAnimation { place.decision = .no } }.tint(Theme.ochre)
                                 }
                         }
                     } header: {
@@ -102,19 +107,22 @@ struct DestinationDetailView: View {
 
             if !inspirations.isEmpty {
                 Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) {
-                            ForEach(inspirations) { inspiration in
-                                sourceCard(inspiration)
+                    ForEach(inspirations) { inspiration in
+                        SourceRow(inspiration: inspiration,
+                                  onReclassify: { reclassifying = inspiration },
+                                  onDelete: { withAnimation { InspirationPipeline.delete(inspiration, context: context) } })
+                            .cardRow()
+                            .swipeActions {
+                                Button("Supprimer", role: .destructive) {
+                                    InspirationPipeline.delete(inspiration, context: context)
+                                }
+                                Button("Reclasser") { reclassifying = inspiration }.tint(Theme.sea)
                             }
-                        }
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 4)
                     }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
                 } header: {
                     SectionLabel("D'où viennent ces idées")
+                } footer: {
+                    Text("Balaie un contenu vers la gauche pour le supprimer ou le ranger dans une autre destination.")
                 }
             }
         }
@@ -155,6 +163,11 @@ struct DestinationDetailView: View {
         }
         .navigationDestination(item: $createdTrip) { trip in
             TripDashboardView(trip: trip)
+        }
+        .sheet(item: $reclassifying) { inspiration in
+            DestinationPicker(title: "Ranger dans…") { destination in
+                Task { await InspirationPipeline.assign(inspiration, to: destination, context: context) }
+            }
         }
         .sensoryFeedback(.selection, trigger: kept.count)
     }
@@ -203,32 +216,9 @@ struct DestinationDetailView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func sourceCard(_ inspiration: Inspiration) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            DataImage(data: inspiration.imageData, placeholder: inspiration.source.symbol)
-                .frame(width: 112, height: 84)
-                .clipped()
-            Text(inspiration.source.label.uppercased())
-                .font(.ticket(9, weight: .bold)).foregroundStyle(Theme.inkSoft)
-            Text(inspiration.title)
-                .font(.caption).foregroundStyle(Theme.ink)
-                .lineLimit(2).frame(width: 112, alignment: .leading)
-        }
-        .padding(6)
-        .background(Theme.card)
-        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-        .rotationEffect(.degrees(DestinationStyle.tilt(for: inspiration.id.uuidString) * 0.8))
-        .contextMenu {
-            if let urlString = inspiration.urlString, let url = URL(string: urlString) {
-                Link(destination: url) { Label("Ouvrir le lien", systemImage: "safari") }
-            }
-            Button(role: .destructive) {
-                context.delete(inspiration)
-                try? context.save()
-            } label: {
-                Label("Supprimer", systemImage: "trash")
-            }
-        }
+    private func deletePlace(_ place: PlaceItem) {
+        context.delete(place)
+        try? context.save()
     }
 
     private func addPlace() {
@@ -279,5 +269,40 @@ struct PlaceRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// Un contenu d'origine (post, vidéo, épingle, capture…) avec ses actions.
+private struct SourceRow: View {
+    let inspiration: Inspiration
+    var onReclassify: () -> Void
+    var onDelete: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            DataImage(data: inspiration.imageData, placeholder: inspiration.source.symbol)
+                .frame(width: 54, height: 54)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(inspiration.title.isEmpty ? inspiration.source.label : inspiration.title)
+                    .font(.display(15)).foregroundStyle(Theme.ink).lineLimit(2)
+                Text(inspiration.source.label.uppercased())
+                    .font(.ticket(10, weight: .semibold)).foregroundStyle(Theme.inkSoft)
+            }
+            Spacer(minLength: 4)
+            Menu {
+                if let urlString = inspiration.urlString, let url = URL(string: urlString) {
+                    Link(destination: url) { Label("Ouvrir le lien", systemImage: "safari") }
+                }
+                Button { onReclassify() } label: { Label("Ranger ailleurs", systemImage: "arrow.uturn.right") }
+                Button(role: .destructive) { onDelete() } label: { Label("Supprimer", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.inkSoft)
+                    .frame(width: 32, height: 32)
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

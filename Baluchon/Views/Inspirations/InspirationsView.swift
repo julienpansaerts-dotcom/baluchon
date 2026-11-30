@@ -7,6 +7,7 @@ struct InspirationsView: View {
     @Query(sort: \Inspiration.createdAt, order: .reverse) private var inspirations: [Inspiration]
     @Query private var places: [PlaceItem]
     @State private var showingAdd = false
+    @State private var tileToDelete: String?
 
     struct Tile: Identifiable {
         let key: String
@@ -68,6 +69,13 @@ struct InspirationsView: View {
                                 }
                                 .buttonStyle(StampPressStyle())
                                 .accessibilityIdentifier("tile-\(tile.key)")
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        tileToDelete = tile.key
+                                    } label: {
+                                        Label("Supprimer ce timbre", systemImage: "trash")
+                                    }
+                                }
                                 .staggered(index)
                             }
                             if !unclassified.isEmpty {
@@ -101,6 +109,20 @@ struct InspirationsView: View {
             }
             .sheet(isPresented: $showingAdd) {
                 AddInspirationView()
+            }
+            .confirmationDialog(
+                "Supprimer le timbre « \(tileToDelete.flatMap { DestinationCatalog.destination(for: $0)?.name } ?? "") » ?",
+                isPresented: Binding(get: { tileToDelete != nil }, set: { if !$0 { tileToDelete = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Supprimer le timbre et ses idées", role: .destructive) {
+                    if let key = tileToDelete {
+                        withAnimation { InspirationPipeline.deleteDestination(key, context: context) }
+                    }
+                    tileToDelete = nil
+                }
+            } message: {
+                Text("Les contenus et les idées de cette destination seront supprimés. Les voyages déjà lancés sont conservés.")
             }
             .refreshable {
                 await InspirationPipeline.importSharedInbox(into: context)
@@ -263,49 +285,99 @@ struct StampPressStyle: ButtonStyle {
     }
 }
 
-/// Inspirations dont la destination n'a pas été reconnue : l'utilisateur choisit.
+/// Contenus dont la destination n'a pas été reconnue : on peut les classer, relancer la détection ou les supprimer.
 struct UnclassifiedView: View {
     @Environment(\.modelContext) private var context
     @Query(filter: #Predicate<Inspiration> { $0.isAnalyzed == true && $0.destinationKey == nil },
            sort: \Inspiration.createdAt, order: .reverse) private var items: [Inspiration]
+    @State private var classifying: Inspiration?
+    @State private var isRetrying = false
+    @State private var confirmDeleteAll = false
 
     var body: some View {
         List {
             Section {
                 ForEach(items) { item in
-                    HStack(spacing: 12) {
-                        DataImage(data: item.imageData, placeholder: item.source.symbol)
-                            .frame(width: 52, height: 52)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.title.isEmpty ? item.source.label : item.title)
-                                .font(.display(16)).foregroundStyle(Theme.ink).lineLimit(2)
-                            Text(item.source.label.uppercased())
-                                .font(.ticket(10, weight: .semibold)).foregroundStyle(Theme.inkSoft)
-                        }
-                        Spacer()
-                        Menu {
-                            ForEach(DestinationCatalog.all) { destination in
-                                Button("\(destination.name) · \(DestinationStyle.code(for: destination.key))") {
-                                    Task { await InspirationPipeline.assign(item, to: destination, context: context) }
-                                }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 12) {
+                            DataImage(data: item.imageData, placeholder: item.source.symbol)
+                                .frame(width: 56, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.title.isEmpty ? item.source.label : item.title)
+                                    .font(.display(16)).foregroundStyle(Theme.ink).lineLimit(3)
+                                Text(item.source.label.uppercased())
+                                    .font(.ticket(10, weight: .semibold)).foregroundStyle(Theme.inkSoft)
                             }
-                        } label: {
-                            Text("CLASSER")
                         }
-                        .buttonStyle(InkButtonStyle(color: Theme.stamp))
+                        HStack(spacing: 8) {
+                            Button("CLASSER") { classifying = item }
+                                .buttonStyle(InkButtonStyle(color: Theme.stamp, filled: true))
+                            if let urlString = item.urlString, let url = URL(string: urlString) {
+                                Link(destination: url) { Text("OUVRIR") }
+                                    .buttonStyle(InkButtonStyle(color: Theme.ink))
+                            }
+                            Spacer()
+                            Button {
+                                withAnimation { InspirationPipeline.delete(item, context: context) }
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(InkButtonStyle(color: Theme.inkSoft))
+                            .accessibilityLabel("Supprimer")
+                        }
                     }
+                    .padding(.vertical, 4)
                     .cardRow()
-                }
-                .onDelete { offsets in
-                    for index in offsets { context.delete(items[index]) }
-                    try? context.save()
+                    .swipeActions {
+                        Button("Supprimer", role: .destructive) {
+                            InspirationPipeline.delete(item, context: context)
+                        }
+                    }
                 }
             } footer: {
-                Text("La destination n'a pas été reconnue. Choisis-la pour ranger ce contenu dans le bon timbre.")
+                Text("Baluchon n'a pas reconnu la destination. Classe le contenu à la main (tous les pays sont disponibles, et tu peux chercher une île ou une ville), ou supprime-le.")
+            }
+
+            if !items.isEmpty {
+                Section {
+                    Button {
+                        Task {
+                            isRetrying = true
+                            await InspirationPipeline.retryUnclassified(context: context)
+                            isRetrying = false
+                        }
+                    } label: {
+                        HStack {
+                            Text("Relancer la détection").font(.display(16)).foregroundStyle(Theme.ink)
+                            Spacer()
+                            if isRetrying { ProgressView() }
+                        }
+                    }
+                    .disabled(isRetrying)
+                    .cardRow()
+                    Button("Tout supprimer", role: .destructive) { confirmDeleteAll = true }
+                        .cardRow()
+                }
             }
         }
         .paperBackground()
         .navigationTitle("À classer")
+        .overlay {
+            if items.isEmpty {
+                Text("Plus rien à classer.")
+                    .font(.display(18)).foregroundStyle(Theme.inkSoft)
+            }
+        }
+        .sheet(item: $classifying) { item in
+            DestinationPicker { destination in
+                Task { await InspirationPipeline.assign(item, to: destination, context: context) }
+            }
+        }
+        .confirmationDialog("Supprimer les \(items.count) contenus à classer ?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+            Button("Tout supprimer", role: .destructive) {
+                withAnimation { items.forEach { InspirationPipeline.delete($0, context: context) } }
+            }
+        }
     }
 }

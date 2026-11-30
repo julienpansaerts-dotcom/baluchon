@@ -54,9 +54,11 @@ struct AnalysisResult: Equatable {
 /// Analyse hors ligne, sans IA : reconnaissance par mots-clés à partir du catalogue,
 /// lignes « 📍 » des légendes Instagram/TikTok et entités nommées (NaturalLanguage).
 enum KeywordAnalyzer {
-    static func analyze(text: String, catalog: [Destination] = DestinationCatalog.all) -> AnalysisResult {
+    static func analyze(text: String, catalog: [Destination] = DestinationCatalog.all, includeWorld: Bool = true) -> AnalysisResult {
         let normalized = TextNormalizer.normalize(text)
-        guard let destination = bestDestination(in: normalized, catalog: catalog) else {
+        let found = bestDestination(in: normalized, catalog: catalog)
+            ?? (includeWorld ? bestDestination(in: normalized, catalog: WorldCountries.all) : nil)
+        guard let destination = found else {
             return AnalysisResult(destinationKey: nil, places: [])
         }
         var places: [DetectedPlace] = []
@@ -107,7 +109,42 @@ enum KeywordAnalyzer {
     }
 
     static func destination(named name: String) -> Destination? {
-        bestDestination(in: TextNormalizer.normalize(name))
+        let normalized = TextNormalizer.normalize(name)
+        return bestDestination(in: normalized) ?? bestDestination(in: normalized, catalog: WorldCountries.all)
+    }
+
+    /// Mots trop génériques pour être cherchés sur la carte.
+    private static let hashtagStopwords: Set<String> = [
+        "travel", "travelgram", "voyage", "voyages", "trip", "roadtrip", "vacation", "vacances", "holiday", "holidays",
+        "fyp", "foryou", "foryoupage", "pourtoi", "viral", "explore", "explorepage", "instagood", "reels", "reel", "tiktok",
+        "wanderlust", "photography", "photo", "nature", "sunset", "beach", "plage", "food", "foodie", "love", "summer",
+        "ete", "paradise", "paradis", "island", "islands", "travelblogger", "blogger", "vlog", "adventure", "aventure",
+    ]
+
+    /// Noms à chercher sur la carte : lignes « 📍 », entités nommées et hashtags.
+    static func candidateNames(in text: String, limit: Int = 6) -> [String] {
+        var names: [String] = []
+        func add(_ raw: String) {
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = TextNormalizer.normalize(name)
+            guard name.count >= 3, name.count <= 60, !names.contains(where: { TextNormalizer.normalize($0) == key }) else { return }
+            names.append(name)
+        }
+        for line in text.components(separatedBy: .newlines) where line.contains("📍") {
+            if let raw = line.components(separatedBy: "📍").last {
+                add(raw.components(separatedBy: CharacterSet(charactersIn: "|–—")).first ?? raw)
+            }
+        }
+        for (name, _) in namedEntities(in: text) { add(name) }
+        if let regex = try? NSRegularExpression(pattern: "#([\\p{L}][\\p{L}\\p{N}_]{3,})") {
+            let range = NSRange(text.startIndex..., in: text)
+            for match in regex.matches(in: text, range: range) {
+                guard let tagRange = Range(match.range(at: 1), in: text) else { continue }
+                let tag = String(text[tagRange])
+                if !hashtagStopwords.contains(TextNormalizer.normalize(tag).trimmingCharacters(in: .whitespaces)) { add(tag) }
+            }
+        }
+        return Array(names.prefix(limit))
     }
 
     /// Destination dont une ville est à moins de `maxKm` des coordonnées.

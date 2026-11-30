@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import SwiftData
 
@@ -26,7 +27,8 @@ enum InspirationPipeline {
         await analyze(inspiration, context: context)
     }
 
-    static func analyze(_ inspiration: Inspiration, context: ModelContext) async {
+    /// Analyse un contenu. `forcedDestination` : destination choisie à la main (reclassement).
+    static func analyze(_ inspiration: Inspiration, context: ModelContext, forcedDestination: Destination? = nil) async {
         var corpus: [String] = [inspiration.title, inspiration.text]
         var mapsHint: GoogleMapsLinkParser.Result?
 
@@ -55,7 +57,13 @@ enum InspirationPipeline {
         }
 
         let fullText = corpus.filter { !$0.isEmpty }.joined(separator: "\n")
-        var result = KeywordAnalyzer.analyze(text: fullText)
+        var result: AnalysisResult
+        if let forced = forcedDestination {
+            result = KeywordAnalyzer.analyze(text: fullText + "\n" + forced.name, catalog: [forced], includeWorld: false)
+            result.destinationKey = forced.key
+        } else {
+            result = KeywordAnalyzer.analyze(text: fullText)
+        }
 
         // Lien Google Maps : on place le lieu grâce à ses coordonnées.
         if let hint = mapsHint, let lat = hint.latitude, let lon = hint.longitude,
@@ -67,6 +75,15 @@ enum InspirationPipeline {
                 result.places.insert(DetectedPlace(name: name, category: category, city: city.name,
                                                    latitude: lat, longitude: lon, leadDays: 0), at: 0)
             }
+        } else if let hint = mapsHint, let lat = hint.latitude, let lon = hint.longitude,
+                  let hit = await PlaceGeocoder.search(hint.name ?? "\(lat),\(lon)",
+                                                       near: CLLocationCoordinate2D(latitude: lat, longitude: lon)) {
+            // Lieu hors catalogue : le pays vient de Plans.
+            if result.destinationKey == nil { result.destinationKey = hit.destinationKey }
+            if result.destinationKey == hit.destinationKey {
+                result.places.insert(DetectedPlace(name: hint.name ?? hit.name, category: hit.category ?? .sight, city: hit.city,
+                                                   latitude: lat, longitude: lon, leadDays: 0), at: 0)
+            }
         }
 
         // IA embarquée (si disponible) : complète la destination et les lieux.
@@ -76,6 +93,9 @@ enum InspirationPipeline {
             merge(generated, into: &result)
         }
         #endif
+
+        // Plans (MapKit) : pays des contenus hors catalogue, coordonnées et nouveaux lieux.
+        await enrichWithMaps(&result, text: fullText)
 
         inspiration.destinationKey = result.destinationKey
         inspiration.isAnalyzed = true
@@ -90,13 +110,89 @@ enum InspirationPipeline {
         try? context.save()
     }
 
-    /// Classe manuellement une inspiration « à classer ».
+    /// Classe (ou reclasse) un contenu dans une destination choisie à la main, puis relance l'analyse.
     static func assign(_ inspiration: Inspiration, to destination: Destination, context: ModelContext) async {
+        removePendingPlaces(of: inspiration, context: context)
         inspiration.destinationKey = destination.key
-        let text = [inspiration.title, inspiration.text].joined(separator: "\n")
-        let restricted = KeywordAnalyzer.analyze(text: text + "\n" + destination.name, catalog: [destination])
-        insertPlaces(restricted.places, destinationKey: destination.key, inspirationID: inspiration.id, context: context)
         try? context.save()
+        await analyze(inspiration, context: context, forcedDestination: destination)
+    }
+
+    /// Supprime un contenu et les idées encore à trier qui venaient de lui.
+    static func delete(_ inspiration: Inspiration, context: ModelContext) {
+        removePendingPlaces(of: inspiration, context: context)
+        context.delete(inspiration)
+        try? context.save()
+    }
+
+    /// Supprime un timbre entier : tous ses contenus et toutes ses idées.
+    static func deleteDestination(_ key: String, context: ModelContext) {
+        let optionalKey: String? = key
+        let inspirations = (try? context.fetch(FetchDescriptor<Inspiration>(predicate: #Predicate { $0.destinationKey == optionalKey }))) ?? []
+        let places = (try? context.fetch(FetchDescriptor<PlaceItem>(predicate: #Predicate { $0.destinationKey == key }))) ?? []
+        inspirations.forEach { context.delete($0) }
+        places.forEach { context.delete($0) }
+        try? context.save()
+    }
+
+    /// Relance la détection sur les contenus restés sans destination.
+    static func retryUnclassified(context: ModelContext) async {
+        let descriptor = FetchDescriptor<Inspiration>(predicate: #Predicate { $0.isAnalyzed == true && $0.destinationKey == nil })
+        for inspiration in (try? context.fetch(descriptor)) ?? [] {
+            await analyze(inspiration, context: context)
+        }
+    }
+
+    private static func removePendingPlaces(of inspiration: Inspiration, context: ModelContext) {
+        let id: UUID? = inspiration.id
+        let descriptor = FetchDescriptor<PlaceItem>(predicate: #Predicate { $0.inspirationID == id })
+        for place in (try? context.fetch(descriptor)) ?? [] where place.decision == .pending {
+            context.delete(place)
+        }
+    }
+
+    /// Cherche sur Plans les noms candidats (📍, entités, hashtags, lieux sans coordonnées).
+    private static func enrichWithMaps(_ result: inout AnalysisResult, text: String) async {
+        var queries = KeywordAnalyzer.candidateNames(in: text)
+        for place in result.places where place.latitude == nil && !queries.contains(place.name) {
+            queries.append(place.name)
+        }
+        queries = Array(queries.prefix(7))
+        guard !queries.isEmpty else { return }
+
+        let destination = DestinationCatalog.destination(for: result.destinationKey)
+        let center = destination?.cities.first.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
+        let hits = await PlaceGeocoder.search(queries, near: center)
+        guard !hits.isEmpty else { return }
+
+        // Destination inconnue : vote des résultats (le pays le plus représenté l'emporte).
+        if result.destinationKey == nil {
+            let votes = Dictionary(grouping: hits, by: \.destinationKey)
+            result.destinationKey = votes.max { $0.value.count < $1.value.count }?.key
+        }
+        guard let key = result.destinationKey else { return }
+        let matching = hits.filter { $0.destinationKey == key || (key == "nyc" && $0.countryCode == "US") }
+
+        // Coordonnées et ville des lieux déjà détectés.
+        for index in result.places.indices where result.places[index].latitude == nil {
+            let name = TextNormalizer.normalize(result.places[index].name)
+            if let hit = matching.first(where: { TextNormalizer.normalize($0.query) == name || TextNormalizer.normalize($0.name) == name }) {
+                result.places[index].latitude = hit.latitude
+                result.places[index].longitude = hit.longitude
+                if result.places[index].city == nil { result.places[index].city = hit.city }
+            }
+        }
+
+        // Nouveaux lieux trouvés (restaurants, plages, musées…), pas les villes ni les pays.
+        var known = Set(result.places.map { TextNormalizer.normalize($0.name) })
+        for hit in matching where hit.category != nil {
+            let name = TextNormalizer.normalize(hit.name)
+            guard !known.contains(name), !known.contains(TextNormalizer.normalize(hit.query)) else { continue }
+            known.insert(name)
+            let category = KeywordAnalyzer.category(forContext: hit.query) ?? hit.category ?? .sight
+            result.places.append(DetectedPlace(name: hit.name, category: category, city: hit.city,
+                                               latitude: hit.latitude, longitude: hit.longitude, leadDays: 0))
+        }
     }
 
     static func insertPlaces(_ places: [DetectedPlace], destinationKey: String, inspirationID: UUID?, context: ModelContext) {
