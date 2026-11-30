@@ -61,6 +61,38 @@ final class KeywordAnalyzerTests: XCTestCase {
         XCTAssertEqual(place?.city, "Hanoï")
     }
 
+    func testFijiIsRecognized() {
+        let result = KeywordAnalyzer.analyze(text: "Bula ! Journée de rêve au Cloud 9 #fiji")
+        XCTAssertEqual(result.destinationKey, "fj")
+        XCTAssertTrue(result.places.contains { $0.name == "Cloud 9 (bar flottant)" })
+    }
+
+    func testAnyCountryOfTheWorldIsRecognized() {
+        XCTAssertEqual(KeywordAnalyzer.analyze(text: "Un week-end magique à Prague").destinationKey, "cz")
+        XCTAssertEqual(KeywordAnalyzer.analyze(text: "Road trip en Islande 🇮🇸").destinationKey, "is")
+        XCTAssertEqual(KeywordAnalyzer.analyze(text: "Lune de miel aux Maldives").destinationKey, "mv")
+    }
+
+    func testWorldCatalog() {
+        XCTAssertGreaterThan(WorldCountries.all.count, 180)
+        XCTAssertNotNil(DestinationCatalog.destination(for: "cz"))
+        XCTAssertEqual(DestinationCatalog.destination(for: "fj")?.isCurated, true)
+        XCTAssertEqual(DestinationCatalog.destination(for: "cz")?.isCurated, false)
+        XCTAssertEqual(DestinationCatalog.key(forCountryCode: "FJ"), "fj")
+        XCTAssertEqual(DestinationCatalog.key(forCountryCode: "ID"), "bali")
+        XCTAssertEqual(DestinationCatalog.key(forCountryCode: "US", latitude: 40.75, longitude: -73.98), "nyc")
+        XCTAssertEqual(DestinationCatalog.key(forCountryCode: "US", latitude: 34.05, longitude: -118.24), "us")
+        XCTAssertFalse(WorldCountries.all.contains { $0.key == "fj" || $0.key == "vn" }, "Pas de doublon avec les fiches")
+    }
+
+    func testCandidateNamesForMapSearch() {
+        let names = KeywordAnalyzer.candidateNames(in: "Coucher de soleil incroyable\n📍 Cloud 9, Fiji\n#fyp #fijiislands #travel")
+        XCTAssertTrue(names.contains("Cloud 9, Fiji"))
+        XCTAssertTrue(names.contains("fijiislands"))
+        XCTAssertFalse(names.contains("fyp"))
+        XCTAssertFalse(names.contains("travel"))
+    }
+
     func testUnknownContentStaysUnclassified() {
         let result = KeywordAnalyzer.analyze(text: "Un super coucher de soleil")
         XCTAssertNil(result.destinationKey)

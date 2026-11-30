@@ -79,15 +79,33 @@ enum DestinationStyle {
         case "ma": Color(light: 0xB0623A, dark: 0xD98B60)   // ocre rouge
         case "mx": Color(light: 0xA2405F, dark: 0xD06E8D)   // bougainvillier
         case "bali": Color(light: 0x5F7232, dark: 0x95AB61) // rizière
-        default: Theme.inkSoft
+        case "fj": Color(light: 0x1F7A8C, dark: 0x4FB0C2)   // lagon
+        default: generatedColor(for: key)
         }
+    }
+
+    /// Encre tirée d'une palette de couleurs « de voyage » pour les pays générés automatiquement.
+    private static func generatedColor(for key: String) -> Color {
+        let palette: [(UInt32, UInt32)] = [
+            (0x2E6B5E, 0x5AA392), (0x8C4A2F, 0xC77A57), (0x34507A, 0x7091C4), (0x7A5C1E, 0xC49A45),
+            (0x6E3B57, 0xB0739A), (0x3F6A2E, 0x7FAE68), (0x8A3B3B, 0xC86F6F), (0x2B5F73, 0x63A3BB),
+        ]
+        let seed = key.unicodeScalars.reduce(0) { $0 &+ Int($1.value) &* 31 }
+        let pick = palette[abs(seed) % palette.count]
+        return Color(light: pick.0, dark: pick.1)
     }
 
     /// Code à trois lettres, façon étiquette de bagage.
     static func code(for key: String) -> String {
         let codes = ["vn": "VNM", "nyc": "NYC", "jp": "JPN", "th": "THA", "it": "ITA", "es": "ESP",
-                     "pt": "PRT", "gr": "GRC", "ma": "MAR", "mx": "MEX", "bali": "IDN"]
-        return codes[key] ?? String(key.prefix(3)).uppercased()
+                     "pt": "PRT", "gr": "GRC", "ma": "MAR", "mx": "MEX", "bali": "IDN", "fj": "FJI"]
+        if let code = codes[key] { return code }
+        // Pays générés : trois premières lettres du nom (« Tchéquie » → « TCH »).
+        if let name = DestinationCatalog.destination(for: key)?.name {
+            let letters = TextNormalizer.normalize(name).replacingOccurrences(of: " ", with: "")
+            if letters.count >= 3 { return String(letters.prefix(3)).uppercased() }
+        }
+        return key.uppercased()
     }
 
     /// Légère inclinaison pour que les timbres ne soient pas alignés au cordeau.

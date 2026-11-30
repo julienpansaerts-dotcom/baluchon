@@ -462,6 +462,10 @@ struct EmergencyView: View {
                     }
                 } header: {
                     SectionLabel("Numéros d'urgence · \(destination.name)", color: alert)
+                } footer: {
+                    if !destination.isCurated {
+                        Text("Pas encore de fiche détaillée pour ce pays : vérifie les numéros locaux avant de partir (sites des affaires étrangères, ambassade).")
+                    }
                 }
             }
             Section {

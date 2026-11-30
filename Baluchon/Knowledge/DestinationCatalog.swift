@@ -57,6 +57,8 @@ struct Destination: Identifiable, Hashable {
     let plugTypes: String
     let isTropical: Bool
     let emergency: [EmergencyNumber]
+    /// `true` pour les fiches détaillées du catalogue, `false` pour les pays générés automatiquement.
+    var isCurated: Bool = true
 
     var id: String { key }
 }
@@ -67,8 +69,21 @@ struct Destination: Identifiable, Hashable {
 /// elles dépendent de la nationalité et changent ; l'app renvoie vers les sources officielles.
 enum DestinationCatalog {
     static func destination(for key: String?) -> Destination? {
-        guard let key else { return nil }
-        return all.first { $0.key == key }
+        guard let key, !key.isEmpty else { return nil }
+        return all.first { $0.key == key } ?? WorldCountries.byKey[key]
+    }
+
+    /// Toutes les destinations : fiches détaillées d'abord, puis tous les pays du monde.
+    static var everything: [Destination] { all + WorldCountries.all }
+
+    /// Clé de destination pour un code pays ISO (ex. « FJ » → « fj », « US » à New York → « nyc »).
+    static func key(forCountryCode code: String, latitude: Double? = nil, longitude: Double? = nil) -> String {
+        let upper = code.uppercased()
+        if upper == "US", let latitude, let longitude, Geo.distanceKm(latitude, longitude, 40.7128, -74.0060) < 80 {
+            return "nyc"
+        }
+        if upper == "ID" { return "bali" }
+        return upper.lowercased()
     }
 
     static let all: [Destination] = [
@@ -356,5 +371,127 @@ enum DestinationCatalog {
                 EmergencyNumber(label: "Ambulance", number: "118"),
             ]
         ),
+        Destination(
+            key: "fj", name: "Fidji", flag: "🇫🇯",
+            keywords: ["fidji", "fiji", "iles fidji", "fiji islands", "viti levu", "bula", "vinaka"],
+            cities: [
+                CatalogCity("Îles Mamanuca", -17.6700, 177.1000, aliases: ["mamanuca", "mamanucas", "malolo", "castaway island"]),
+                CatalogCity("Nadi", -17.7765, 177.4356, aliases: ["denarau"]),
+                CatalogCity("Îles Yasawa", -16.9000, 177.4000, aliases: ["yasawa", "yasawas", "nanuya"]),
+                CatalogCity("Côte de Corail", -18.1700, 177.5000, aliases: ["coral coast", "sigatoka", "natadola"]),
+                CatalogCity("Pacific Harbour", -18.2400, 178.0900, aliases: ["beqa"]),
+                CatalogCity("Suva", -18.1416, 178.4419),
+                CatalogCity("Savusavu", -16.7799, 179.3348, aliases: ["vanua levu"]),
+                CatalogCity("Taveuni", -16.8600, 179.9800),
+            ],
+            places: [
+                CatalogPlace("Cloud 9 (bar flottant)", city: "Îles Mamanuca", .activity, -17.7560, 177.1390, book: 7, aliases: ["cloud 9", "cloud nine", "cloud9"]),
+                CatalogPlace("Monuriki, l'île de « Seul au monde »", city: "Îles Mamanuca", .nature, -17.6100, 177.0330, book: 7,
+                             aliases: ["monuriki", "cast away", "seul au monde"]),
+                CatalogPlace("Blue Lagoon", city: "Îles Yasawa", .nature, -16.9300, 177.3650, aliases: ["blue lagoon", "lagon bleu", "nanuya lailai"]),
+                CatalogPlace("Plongée avec les requins à Beqa", city: "Pacific Harbour", .activity, -18.3900, 178.1300, book: 14,
+                             aliases: ["shark dive", "shark diving", "requins", "beqa lagoon"]),
+                CatalogPlace("Bain de boue de Sabeto", city: "Nadi", .activity, -17.7390, 177.5130, aliases: ["sabeto", "mud pool", "bain de boue"]),
+                CatalogPlace("Jardin du Géant endormi", city: "Nadi", .nature, -17.7340, 177.5160, aliases: ["sleeping giant", "geant endormi"]),
+                CatalogPlace("Temple Sri Siva Subramaniya", city: "Nadi", .sight, -17.8030, 177.4170, aliases: ["sri siva subramaniya", "temple hindou de nadi"]),
+                CatalogPlace("Dunes de Sigatoka", city: "Côte de Corail", .nature, -18.1630, 177.4890, aliases: ["sigatoka sand dunes", "dunes de sigatoka"]),
+                CatalogPlace("Plage de Natadola", city: "Côte de Corail", .nature, -18.1100, 177.3200, aliases: ["natadola beach"]),
+                CatalogPlace("Cascades de Tavoro", city: "Taveuni", .nature, -16.8150, -179.8700, aliases: ["tavoro", "bouma"]),
+            ],
+            currencyCode: "FJD", languageCode: "en-AU", languageName: "anglais (et fidjien)",
+            plugTypes: "I", isTropical: true,
+            emergency: [
+                EmergencyNumber(label: "Police", number: "917"),
+                EmergencyNumber(label: "Ambulance / pompiers", number: "911"),
+            ]
+        ),
     ]
+}
+
+/// Tous les pays du monde, générés à partir des données d'iOS (noms en français et en anglais,
+/// monnaie, langue principale). Les fiches détaillées du catalogue sont prioritaires.
+enum WorldCountries {
+    /// Pays déjà couverts par une fiche détaillée.
+    static let curatedCodes: Set<String> = ["VN", "JP", "TH", "IT", "ES", "PT", "GR", "MA", "MX", "ID", "FJ"]
+
+    /// Noms courants, régions et villes emblématiques (sans accents) pour mieux reconnaître les pays.
+    static let aliases: [String: [String]] = [
+        "US": ["usa", "etats unis", "united states", "californie", "los angeles", "san francisco", "las vegas", "miami", "hawaii"],
+        "GB": ["royaume uni", "angleterre", "england", "ecosse", "scotland", "londres", "london", "edimbourg"],
+        "FR": ["paris", "provence", "bretagne", "corse", "cote d azur"],
+        "DE": ["berlin", "munich", "baviere"],
+        "NL": ["pays bas", "hollande", "amsterdam"],
+        "BE": ["bruxelles", "bruges"],
+        "CH": ["geneve", "zermatt"],
+        "AT": ["vienne", "autriche"],
+        "CZ": ["tchequie", "republique tcheque", "prague"],
+        "HU": ["budapest"],
+        "HR": ["croatie", "dubrovnik"],
+        "IE": ["irlande", "dublin"],
+        "IS": ["islande", "reykjavik"],
+        "NO": ["norvege", "lofoten"],
+        "TR": ["turquie", "istanbul", "cappadoce"],
+        "EG": ["egypte", "le caire", "louxor"],
+        "AE": ["emirats", "dubai", "abu dhabi"],
+        "JO": ["jordanie", "petra", "wadi rum"],
+        "IN": ["rajasthan", "kerala", "goa", "new delhi"],
+        "LK": ["sri lanka", "ella", "sigiriya"],
+        "NP": ["katmandou", "kathmandu", "everest"],
+        "KH": ["cambodge", "angkor", "siem reap"],
+        "LA": ["luang prabang"],
+        "MY": ["malaisie", "kuala lumpur", "langkawi"],
+        "SG": ["singapour", "singapore"],
+        "PH": ["philippines", "palawan", "el nido", "siargao"],
+        "KR": ["coree du sud", "seoul", "busan"],
+        "CN": ["chine", "pekin", "shanghai"],
+        "AU": ["australie", "sydney", "melbourne", "great barrier reef"],
+        "NZ": ["nouvelle zelande", "new zealand", "queenstown"],
+        "PF": ["polynesie", "tahiti", "bora bora", "moorea"],
+        "NC": ["nouvelle caledonie", "noumea"],
+        "MV": ["maldives"],
+        "MU": ["ile maurice", "mauritius"],
+        "RE": ["la reunion", "ile de la reunion"],
+        "SC": ["seychelles"],
+        "TZ": ["tanzanie", "zanzibar", "kilimandjaro", "serengeti"],
+        "KE": ["kenya", "masai mara"],
+        "ZA": ["afrique du sud", "cape town", "kruger"],
+        "CA": ["montreal", "quebec", "vancouver", "toronto", "banff"],
+        "CU": ["la havane", "havana"],
+        "CR": ["costa rica"],
+        "PE": ["perou", "machu picchu", "cusco"],
+        "BR": ["bresil", "rio de janeiro"],
+        "AR": ["argentine", "buenos aires", "patagonie"],
+        "CO": ["colombie", "carthagene", "medellin"],
+    ]
+
+    static let all: [Destination] = {
+        let french = Locale(identifier: "fr_FR")
+        let english = Locale(identifier: "en_US")
+        return Locale.Region.isoRegions.compactMap { region -> Destination? in
+            let code = region.identifier
+            guard code.count == 2, code.allSatisfy({ $0.isASCII && $0.isLetter }), !curatedCodes.contains(code),
+                  let name = french.localizedString(forRegionCode: code), name != code else { return nil }
+            let englishName = english.localizedString(forRegionCode: code)
+            let currency = Locale(identifier: "und_\(code)").currency?.identifier ?? "EUR"
+            let maximal = Locale.Language(identifier: "und-\(code)").maximalIdentifier
+            let language = maximal.split(separator: "-").first.map(String.init) ?? "en"
+            let languageName = french.localizedString(forLanguageCode: language) ?? language
+            return Destination(
+                key: code.lowercased(), name: name, flag: flag(for: code),
+                keywords: [englishName].compactMap { $0 } + (aliases[code] ?? []),
+                cities: [], places: [],
+                currencyCode: currency, languageCode: "\(language)-\(code)", languageName: languageName,
+                plugTypes: "à vérifier", isTropical: false,
+                emergency: [EmergencyNumber(label: "Urgences depuis un mobile (à vérifier sur place)", number: "112")],
+                isCurated: false
+            )
+        }
+        .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+    }()
+
+    static let byKey: [String: Destination] = Dictionary(all.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+
+    private static func flag(for code: String) -> String {
+        code.unicodeScalars.compactMap { Unicode.Scalar(127397 + $0.value) }.map { String($0) }.joined()
+    }
 }
