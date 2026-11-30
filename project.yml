@@ -10,7 +10,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0.1"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1"
     DEVELOPMENT_TEAM: ""
@@ -27,6 +27,9 @@ targets:
       path: Baluchon/Info.plist
       properties:
         CFBundleDisplayName: Baluchon
+        # Sans ça, XcodeGen écrit « 1.0 » / « 1 » en dur et le numéro de build est ignoré.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: fr
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
@@ -63,6 +66,9 @@ targets:
       path: ShareExtension/Info.plist
       properties:
         CFBundleDisplayName: Baluchon
+        # Sans ça, XcodeGen écrit « 1.0 » / « 1 » en dur et le numéro de build est ignoré.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
