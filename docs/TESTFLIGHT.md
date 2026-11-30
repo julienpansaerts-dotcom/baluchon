@@ -64,7 +64,7 @@ Ajoutez-vous comme testeur interne, puis installez l'app **TestFlight** sur l'iP
 
 ## Numéros de version
 
-- Version affichée : `MARKETING_VERSION` dans `project.yml` (actuellement `0.1.0`).
+- Version affichée : `MARKETING_VERSION` dans `project.yml` (actuellement `1.0.1`).
 - Numéro de build : calculé automatiquement à partir du numéro d'exécution GitHub (toujours croissant).
 
 ## En cas d'échec

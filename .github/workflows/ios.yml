@@ -60,12 +60,13 @@ jobs:
             -sdk iphoneos \
             -configuration Release \
             -archivePath build/Baluchon.xcarchive \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             > xcodebuild-archive.log 2>&1 || STATUS=$?
           grep -E "error:|\*\* ARCHIVE" xcodebuild-archive.log || true
           exit $STATUS
 
-      - name: Vérification iPhone uniquement (exigence App Store)
+      - name: Vérifications App Store (iPhone uniquement, numéro de build)
         run: |
           PLIST=build/Baluchon.xcarchive/Products/Applications/Baluchon.app/Info.plist
           FAMILY=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" "$PLIST")
@@ -74,6 +75,17 @@ jobs:
             echo "::error::L'app cible aussi l'iPad : l'App Store exigerait toutes les orientations."
             exit 1
           fi
+          # Le numéro de build doit venir de la CI (sinon l'App Store refuse les envois suivants).
+          APP=build/Baluchon.xcarchive/Products/Applications/Baluchon.app
+          for P in "$APP/Info.plist" "$APP/PlugIns/BaluchonShare.appex/Info.plist"; do
+            BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$P")
+            VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$P")
+            echo "$(basename "$(dirname "$P")") : version $VERSION, build $BUILD"
+            if [ "$BUILD" != "${{ github.run_number }}" ]; then
+              echo "::error::CFBundleVersion vaut « $BUILD » au lieu de ${{ github.run_number }} : le numéro de build n'est pas appliqué."
+              exit 1
+            fi
+          done
 
       - name: Empaquetage de l'IPA
         run: |
