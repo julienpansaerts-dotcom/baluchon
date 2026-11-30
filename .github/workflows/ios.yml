@@ -65,6 +65,16 @@ jobs:
           grep -E "error:|\*\* ARCHIVE" xcodebuild-archive.log || true
           exit $STATUS
 
+      - name: Vérification iPhone uniquement (exigence App Store)
+        run: |
+          PLIST=build/Baluchon.xcarchive/Products/Applications/Baluchon.app/Info.plist
+          FAMILY=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" "$PLIST")
+          echo "UIDeviceFamily : $FAMILY"
+          if echo "$FAMILY" | grep -qw 2; then
+            echo "::error::L'app cible aussi l'iPad : l'App Store exigerait toutes les orientations."
+            exit 1
+          fi
+
       - name: Empaquetage de l'IPA
         run: |
           mkdir -p build/Payload
@@ -293,10 +303,17 @@ jobs:
       - name: Envoi sur App Store Connect (TestFlight)
         if: steps.check.outputs.ready == 'true'
         run: |
+          # altool peut renvoyer 0 même quand Apple refuse le build : on vérifie le message.
+          STATUS=0
           xcrun altool --upload-app --type ios \
             --file build/export/Baluchon.ipa \
             --apiKey "$ASC_KEY_ID" \
-            --apiIssuer "$ASC_ISSUER_ID"
+            --apiIssuer "$ASC_ISSUER_ID" > altool.log 2>&1 || STATUS=$?
+          cat altool.log
+          if [ $STATUS -ne 0 ] || grep -q "UPLOAD FAILED" altool.log || ! grep -qE "UPLOAD SUCCEEDED|No errors uploading" altool.log; then
+            echo "::error title=TestFlight::Apple a refusé le build $BUILD_NUMBER (voir le journal ci-dessus)."
+            exit 1
+          fi
           echo "::notice title=TestFlight::Build $BUILD_NUMBER envoyé. Il apparaîtra dans TestFlight après le traitement par Apple (10 à 30 min)."
 
       - name: Nettoyage de la clé
@@ -308,5 +325,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: testflight-logs
-          path: xcodebuild-*.log
+          path: |
+            xcodebuild-*.log
+            altool.log
           retention-days: 7
